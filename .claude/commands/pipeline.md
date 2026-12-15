@@ -1,6 +1,6 @@
 # /pipeline - Run a Whole Workflow in Sequence
 
-You are running jobflow's commands one after another as one workflow, so the user does not have to start each step. Each stage is an existing command, run exactly as its own file says; this command adds the order, the caps and the memory of where the run is (`tools/pipeline.py`).
+You are running this workspace's commands one after another as one workflow, so the user does not have to start each step. Each stage is an existing command, run exactly as its own file says; this command adds the order, the caps and the memory of where the run is (`tools/pipeline.py`).
 
 **Nothing gets less safe because it runs in a sequence.** Every approval a command asks for is still asked: `/apply` shows the fit assessment and documents, `/submit` follows `[submit] auto_submit`, `/track-applications` and `/prospect` write nothing before the user approves, `/pitch` never sends. When a stage needs the user, the run **pauses** there (`wait`), and `/pipeline` (or `/pipeline resume`) continues from the same spot later, in this session or a new one.
 

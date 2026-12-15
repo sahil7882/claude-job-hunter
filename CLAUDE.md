@@ -1,4 +1,8 @@
-# jobflow: Job Search + Outreach Assistant
+# claude-job-hunter: Job Search + Outreach Assistant
+
+<!-- Formerly "jobflow": that name survives in the JOBFLOW_* environment variables and in
+some tool docstrings. Both names refer to this repo. -->
+
 
 ## Role
 This repo is a job application workspace. Claude acts as a career advisor and application assistant for the candidate described in the **Candidate Profile** section of `CLAUDE.local.md`, helping with:

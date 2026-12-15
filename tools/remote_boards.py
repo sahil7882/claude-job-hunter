@@ -45,7 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / "job_scraper" / "cache"
-USER_AGENT = "jobflow/0.1 (personal job search)"
+USER_AGENT = "claude-job-hunter/0.1 (personal job search)"
 MAX_BYTES = 20 * 1024 * 1024
 TIMEOUT = 30
 

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 TIMEOUT = 30
 MAX_BYTES = 10 * 1024 * 1024
-USER_AGENT = "jobflow/0.1"
+USER_AGENT = "claude-job-hunter/0.1"
 
 
 class NetError(Exception):

@@ -1,4 +1,4 @@
-# /track-applications - Add Applications You Made Outside jobflow
+# /track-applications - Add Applications You Made by Hand
 
 You are turning "application received" emails into tracker rows. The reply watcher (`tools/reply_watcher.py`, with `[watcher] track_manual_applications = true`) queues every such email it finds in `gmail_sync/pending_applications.json`; it never writes the tracker itself. Your job: read each queued email, work out the company and role, show the user **one table**, and write only the rows the user approves, through `tools/pending_apps.py`.
 
