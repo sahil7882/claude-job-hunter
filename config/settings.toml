@@ -1,0 +1,59 @@
+# jobflow settings. Committed defaults; keep personal data out of this file.
+#
+# Precedence (highest first):
+#   1. environment overrides listed in tools/config.py (e.g. JOBFLOW_AUTO_SUBMIT=true)
+#   2. config/settings.local.toml  (gitignored, for your own machine)
+#   3. this file
+#
+# Read values with:  python tools/config.py get submit.auto_submit
+
+[submit]
+# false: /submit fills the form, takes a screenshot and waits for you to click Submit.
+# true:  /submit clicks Submit itself once the form validates. Even then it falls back
+#        to waiting for you on a CAPTCHA, an unfilled required field, an unanswered
+#        legal/EEO question, or a host not listed in supported_ats.
+auto_submit = false
+supported_ats = ["greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com"]
+# Which browser /submit drives. Both passed the fill/upload/submit test on 2026-12-11.
+#   auto:       Playwright (isolated browser) first; Claude in Chrome if Playwright is down
+#               or the form needs one of your signed-in sessions
+#   playwright: Playwright only
+#   chrome:     Claude in Chrome only (your real Chrome profile and sign-ins)
+# JOBFLOW_SUBMIT_BROWSER overrides it per run.
+browser = "auto"
+
+[watcher]
+# tools/reply_watcher.py: a run-once check for employer replies, made to be scheduled.
+# It only alerts (Telegram); tracker changes still go through /gmail-sync or /outcome.
+mail_provider = "gmail"   # read through tools/mailer.py; the only provider so far
+lookback_days = 30        # first run only; later runs start from the previous run
+max_messages = 100        # per run
+# Opt-in. true: "application received" emails for applications you made outside jobflow
+# (or confirming a drafted row) are queued for review in gmail_sync/pending_applications.json.
+# Nothing is added until you approve it in /track-applications; the dashboard's Manual
+# applications tab shows the queue meanwhile.
+track_manual_applications = false
+
+[enrich]
+# Company-data providers, tried in order. "manual" needs no API key.
+# Add "apollo" and/or "hunter" once their keys are in .env.
+providers = ["manual"]
+cache_days = 30
+
+[outreach]
+daily_send_limit = 25
+max_followups = 2
+# Postal address for the footer that US, Canadian and other "strict-default" recipients
+# need (.claude/skills/outreach/compliance.md). Set it in config/settings.local.toml,
+# not here: it is personal data. /pitch refuses those drafts while it is empty.
+postal_address = ""
+# Days after a sent pitch before /pitch offers follow-up 1, then follow-up 2.
+followup_days = [8, 12]
+
+[pipeline]
+# Caps for one /pipeline run; each /apply and /pitch is expensive (drafting, a reviewer
+# agent, browser checks). Override per run: /pipeline jobs apply=5
+rank_top = 5
+apply_limit = 3
+prospect_count = 10
+pitch_limit = 3

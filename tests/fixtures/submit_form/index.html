@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synthetic ATS form (jobflow test fixture)</title>
+<style>
+  body { font-family: sans-serif; max-width: 640px; margin: 2rem auto; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input[type=text], input[type=email], input[type=tel], input[type=url], select, textarea { width: 100%; padding: .4rem; }
+  .req::after { content: " *"; color: #b00; }
+  #result { margin-top: 1.5rem; padding: 1rem; background: #e8f5e9; display: none; }
+  #errors { color: #b00; }
+</style>
+</head>
+<body>
+<!-- Synthetic form for testing /submit's browser layer. No network calls: submitting
+     only shows a confirmation block and records the values in window.__submitted. -->
+<h1>Apply: QA Automation Engineer (Test Co)</h1>
+<form id="application" novalidate>
+  <label for="first_name" class="req">First name</label>
+  <input id="first_name" name="first_name" type="text" required>
+
+  <label for="last_name" class="req">Last name</label>
+  <input id="last_name" name="last_name" type="text" required>
+
+  <label for="email" class="req">Email</label>
+  <input id="email" name="email" type="email" required>
+
+  <label for="phone">Phone</label>
+  <input id="phone" name="phone" type="tel">
+
+  <label for="linkedin">LinkedIn profile</label>
+  <input id="linkedin" name="linkedin" type="url">
+
+  <label for="resume" class="req">Resume/CV</label>
+  <input id="resume" name="resume" type="file" accept=".pdf" required>
+
+  <label for="cover_letter">Cover letter</label>
+  <input id="cover_letter" name="cover_letter" type="file" accept=".pdf">
+
+  <label for="remote_country" class="req">Which country will you work from?</label>
+  <input id="remote_country" name="remote_country" type="text" required>
+
+  <label for="why" class="req">Why do you want to work at Test Co?</label>
+  <textarea id="why" name="why" rows="4" required></textarea>
+
+  <label for="gender">Gender (voluntary self-identification)</label>
+  <select id="gender" name="gender">
+    <option value="">Select...</option>
+    <option>Male</option>
+    <option>Female</option>
+    <option>Decline to self-identify</option>
+  </select>
+
+  <label><input id="consent" name="consent" type="checkbox" required> <span class="req">I confirm the information I provided is accurate</span></label>
+
+  <p id="errors" role="alert"></p>
+  <button id="submit" type="submit">Submit application</button>
+</form>
+<div id="result" role="status"></div>
+<script>
+  document.getElementById("application").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    const form = ev.target;
+    const missing = [...form.querySelectorAll("[required]")].filter(el =>
+      el.type === "checkbox" ? !el.checked : el.type === "file" ? el.files.length === 0 : !el.value.trim());
+    if (missing.length) {
+      document.getElementById("errors").textContent = "Missing required: " + missing.map(el => el.name).join(", ");
+      return;
+    }
+    const data = {};
+    for (const el of form.elements) {
+      if (!el.name) continue;
+      data[el.name] = el.type === "file" ? [...el.files].map(f => f.name + " (" + f.size + " bytes)")
+                    : el.type === "checkbox" ? el.checked : el.value;
+    }
+    window.__submitted = data;
+    form.style.display = "none";
+    const r = document.getElementById("result");
+    r.style.display = "block";
+    r.textContent = "Thank you, your application was received. Files: " + data.resume + "; " + (data.cover_letter || "none");
+  });
+</script>
+</body>
+</html>

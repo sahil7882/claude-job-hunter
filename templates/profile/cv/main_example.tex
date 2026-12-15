@@ -1,0 +1,135 @@
+%-------------------------
+% Jake's Resume layout (single column, 1 page, ATS-safe)
+% Based on sb2nov/resume and Jake Gutierrez's version, MIT License
+% Compile with: pdflatex -interaction=nonstopmode <file>.tex
+%   (\pdfgentounicode below is pdfTeX-only; it gives every glyph a Unicode
+%    mapping so the ATS text layer reads cleanly)
+%-------------------------
+
+\documentclass[a4paper,11pt]{article}
+
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[english]{babel}
+\usepackage{tabularx}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+% Keep ligatures (fi, ff, fl) out of the text layer so ATS reads "effort", not "eort"
+\usepackage{microtype}
+\DisableLigatures[f]{encoding = *, family = * }
+\input{glyphtounicode}
+
+\hypersetup{pdftitle={[YOUR_NAME] - CV}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Margins
+\addtolength{\oddsidemargin}{-0.5in}
+\addtolength{\evensidemargin}{-0.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.6in}
+\addtolength{\textheight}{1.2in}
+
+\urlstyle{same}
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0in}
+
+% Section formatting
+\titleformat{\section}{
+  \vspace{-4pt}\scshape\raggedright\large\bfseries
+}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+
+\pdfgentounicode=1
+
+%-------------------------
+% Custom commands
+\newcommand{\resumeItem}[1]{\item\small{{#1 \vspace{-2pt}}}}
+
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & \textbf{#2} \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+
+% Project heading inside a role (no date column)
+\newcommand{\resumeProject}[1]{
+  \vspace{2pt}\item[]\small\textbf{#1}\vspace{-6pt}
+}
+
+\renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
+
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=0.18in]}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+
+%-------------------------------------------
+\begin{document}
+
+%----------HEADING----------
+% Every contact detail is printed as literal text (ATS reads the text layer, not link targets).
+\begin{center}
+  {\Huge \scshape [YOUR_NAME]} \\ \vspace{2pt}
+  \small [YOUR_HEADLINE_TITLE] \\ \vspace{2pt}
+  \small [YOUR_LOCATION] $|$ [YOUR_PHONE] $|$ \href{mailto:[YOUR_EMAIL]}{[YOUR_EMAIL]} $|$
+  \href{[YOUR_LINKEDIN_URL]}{[YOUR_LINKEDIN_URL_SHORT]}
+\end{center}
+
+%-----------SUMMARY-----------
+\section{Summary}
+\small{[PROFILE_STATEMENT_3_LINES_MAX]}
+
+%-----------EXPERIENCE-----------
+\section{Experience}
+  \resumeSubHeadingListStart
+    % Dates: ASCII single hyphen with spaces ("Dec 2023 - Present"), never "--" (en-dash breaks ATS date parsing)
+    \resumeSubheading
+      {[COMPANY]}{[START] - [END]}
+      {[JOB_TITLE]}{[CITY, COUNTRY]}
+      \resumeProject{[PROJECT_OR_CLIENT_NAME]}
+      \resumeItemListStart
+        \resumeItem{[ACHIEVEMENT_1]}
+        \resumeItem{[ACHIEVEMENT_2]}
+      \resumeItemListEnd
+  \resumeSubHeadingListEnd
+
+%-----------SKILLS-----------
+\section{Technical Skills}
+ \begin{itemize}[leftmargin=0in, label={}]
+    \small{\item{
+     \textbf{[CATEGORY_1]}{: [SKILLS]} \\
+     \textbf{[CATEGORY_2]}{: [SKILLS]}
+    }}
+ \end{itemize}
+ \vspace{-12pt}
+
+%-----------EDUCATION-----------
+\section{Education}
+  \resumeSubHeadingListStart
+    \resumeSubheading
+      {[INSTITUTION]}{[CITY, COUNTRY]}
+      {[DEGREE]}{[YEAR_START] - [YEAR_END]}
+  \resumeSubHeadingListEnd
+
+%-----------ADDITIONAL-----------
+\section{Additional}
+ \begin{itemize}[leftmargin=0in, label={}]
+    \small{\item{
+     \textbf{Certifications}{: [CERTIFICATIONS]} \\
+     \textbf{Languages}{: [LANGUAGES_WITH_LEVELS]}
+    }}
+ \end{itemize}
+
+\end{document}
