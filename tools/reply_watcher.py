@@ -12,6 +12,10 @@ One run:
   4. sends one Telegram alert per matched message (tools/telegram_bot.py)
   5. records the processed message ids in gmail_sync/watcher_state.json
 
+Nothing is skipped silently: when more mail is waiting than [watcher] max_messages, or an
+alert could not be sent, the next run starts from the same place again (`resume_from` in
+the state file) and works through the rest. The summary then says "truncated": true.
+
 It **never changes a tracker row**: alerts propose a status change, and /gmail-sync or
 /outcome applies it after the user approves.
 
@@ -71,9 +75,11 @@ SIGNALS = [
     ("offer", "Offer", r"pleased to offer|extend(?:ing)? (?:you )?an offer|offer letter|offer of employment"),
     ("rejection", "Rejection",
      r"other candidates|not (?:been )?selected|unable to (?:proceed|move forward)|"
-     r"decided not to (?:continue|proceed|move forward)|(?:not|won't) be moving forward|"
-     r"will not be (?:moving|proceeding)|regret to inform|position has (?:now )?been filled|"
-     r"pursue other (?:candidates|applicants)"),
+     r"decided not to (?:continue|proceed|progress|move forward)|(?:not|won't) be moving forward|"
+     r"(?:will not|won't) be (?:moving|proceeding|progressing)|regret to inform|"
+     r"position has (?:now )?been filled|pursue other (?:candidates|applicants)|"
+     r"in (?:a different|another) direction|"
+     r"application (?:is|was|has been) (?:unsuccessful|not successful)"),
     ("assessment", "Assessment",
      r"online assessment|coding (?:challenge|test|exercise)|take[- ]home|complete (?:your|the) assessment|"
      r"hackerrank|codility|testgorilla|codesignal|technical (?:test|assignment)"),
@@ -86,6 +92,18 @@ SIGNALS = [
      r"application (?:has been |was )?(?:received|submitted)"),
 ]
 _COMPILED = [(s, label, re.compile(p, re.I)) for s, label, p in SIGNALS]
+# "If you are shortlisted, we will schedule a call" describes what might happen, not what
+# did. Kept narrow, to conditions about being chosen: "if you are still interested, please
+# schedule a call" is a real invitation.
+_CHOSEN = r"(?:selected|shortlisted|successful|chosen|a (?:good |strong )?(?:fit|match))"
+_IF_CHOSEN = (rf"\b(?:if|should|once|when) (?:you(?:'re| are| were| be)? )?(?:not )?(?:been )?{_CHOSEN}|"
+              r"\b(?:if|should) (?:your|there is a) (?:\w+ ){0,3}(?:match|fit|successful|unsuccessful|selected|shortlisted)|"
+              r"\bif you (?:do not|don't|have not|haven't) hear")
+_CONDITION = re.compile(_IF_CHOSEN, re.I)
+# Only for good news: "we found candidates who are a closer fit and regret to..." is a rejection.
+_CONDITION_OTHERS = re.compile(
+    _IF_CHOSEN + r"|\b(?:candidates|applicants) (?:who|that) |"
+    r"\b(?:selected|shortlisted|successful) (?:candidates|applicants) (?:will|may|can)\b", re.I)
 
 # ------------------------------------------------ manual-application mode (opt-in)
 # Stricter than the "ack" signal: "thank you for your interest" also opens newsletters.
@@ -183,11 +201,26 @@ def match(msg: mailer.Message, apps: list[App]) -> tuple[str, list[App]]:
     return "company", rows
 
 
+def _sentences(text: str) -> list[str]:
+    """Plain-text mail wraps lines anywhere, so only a blank line or . ! ? ends a sentence."""
+    parts = re.split(r"\n\s*\n|(?<=[.!?])\s+", text.replace("\u2019", "'"))
+    return [" ".join(p.split()) for p in parts if p.strip()]
+
+
+def _hypothetical(signal: str, sentence: str, start: int) -> bool:
+    if signal == "ack":
+        return False
+    if signal == "rejection":  # a condition after it ("...but if your profile matches") changes nothing
+        return any(c.start() < start for c in _CONDITION.finditer(sentence))
+    return _CONDITION_OTHERS.search(sentence) is not None
+
+
 def classify(msg: mailer.Message) -> tuple[str, str]:
-    text = msg.subject + "\n" + msg.body[:HEAD_CHARS]
+    sentences = _sentences(msg.subject + "\n\n" + msg.body[:HEAD_CHARS])
     for signal, label, rx in _COMPILED:
-        if rx.search(text):
-            return signal, label
+        for sentence in sentences:
+            if any(not _hypothetical(signal, sentence, m.start()) for m in rx.finditer(sentence)):
+                return signal, label
     return "other", "New email"
 
 
@@ -253,10 +286,15 @@ def run(provider, send, *, tracker_path: Path, state_path: Path, lookback_days: 
     today = today or dt.date.today()
     state = load_state(state_path)
     apps = open_apps(tracker_path) if tracker_path.is_file() or not track_manual else []
-    if since is None:
-        last = state.get("last_run")
-        since = (dt.date.fromisoformat(last) - dt.timedelta(days=1)) if last else today - dt.timedelta(days=lookback_days)
-    summary = {"since": since.isoformat(), "open_applications": len(apps), "scanned": 0, "new": 0,
+    last, resume = state.get("last_run"), state.get("resume_from")
+    if resume:
+        due_since = dt.date.fromisoformat(resume)
+    elif last:
+        due_since = dt.date.fromisoformat(last) - dt.timedelta(days=1)
+    else:
+        due_since = today - dt.timedelta(days=lookback_days)
+    since = since or due_since
+    summary = {"since": since.isoformat(), "open_applications": len(apps), "scanned": 0, "new": 0, "truncated": False,
                "alerts": [], "noise": 0, "unmatched": [], "ambiguous": [], "send_errors": [],
                "queued": []}
     if not apps and not track_manual:
@@ -265,9 +303,13 @@ def run(provider, send, *, tracker_path: Path, state_path: Path, lookback_days: 
     query = build_query(apps, since, discover=track_manual)
     summary["query"] = query
     done = set(state["processed_ids"])
-    messages = provider.find_messages(query, max_messages)
+    # one more than the cap tells a full batch from a backlog; known ids are skipped, so
+    # each run gets further back through one
+    messages = provider.find_messages(query, max_messages + 1, skip=done)
+    summary["truncated"] = len(messages) > max_messages
+    messages = messages[:max_messages]
     summary["scanned"] = len(messages)
-    processed, replies, queued = [], [], []
+    processed, replies, queued, unsent = [], [], [], []
     for msg in messages:
         if msg.id in done:
             continue
@@ -306,6 +348,7 @@ def run(provider, send, *, tracker_path: Path, state_path: Path, lookback_days: 
                 send(text)
             except Exception as exc:  # leave the message unprocessed so the next run retries it
                 summary["send_errors"].append({**brief, "error": str(exc)})
+                unsent.append(msg.date)
                 continue
         else:
             entry["text"] = text
@@ -331,6 +374,14 @@ def run(provider, send, *, tracker_path: Path, state_path: Path, lookback_days: 
         state["replies"] = (state.get("replies") or []) + replies
         state["processed_ids"] = state["processed_ids"] + processed
         state["last_run"] = today.isoformat()
+        # Where the next run must start so nothing is skipped; None = the day before last_run.
+        held = []
+        if summary["truncated"]:
+            held.append(since)
+        if since > due_since:  # a narrow --since left a gap behind it
+            held.append(due_since)
+        held += [dt.date.fromisoformat(d) - dt.timedelta(days=1) for d in unsent]
+        state["resume_from"] = min(held).isoformat() if held else None
         save_state(state_path, state)
     return summary
 

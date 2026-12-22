@@ -153,6 +153,72 @@ class ScanTests(unittest.TestCase):
         _git(self.root, "add", "notes.md")
         self.assertEqual(self.run_check("--staged"), 1)
 
+    def test_staged_version_is_scanned_not_the_file_on_disk(self):
+        notes = self.root / "notes.md"
+        notes.write_text("Jane Example\n", encoding="utf-8")
+        _git(self.root, "add", "notes.md")
+        notes.write_text("clean\n", encoding="utf-8")
+        self.assertEqual(self.run_check("--staged"), 1)
+        self.assertEqual(self.run_check(), 1)  # the default mode covers what is staged too
+        notes.unlink()
+        self.assertEqual(self.run_check("--staged"), 1)
+
+    def test_unstaged_edit_does_not_fail_staged_mode(self):
+        notes = self.root / "notes.md"
+        notes.write_text("clean\n", encoding="utf-8")
+        _git(self.root, "add", "notes.md")
+        notes.write_text("Jane Example\n", encoding="utf-8")
+        self.assertEqual(self.run_check("--staged"), 0)
+        self.assertEqual(self.run_check(), 1)
+
+    def test_personal_data_in_a_file_name_fails(self):
+        (self.root / "cv_jane-example.md").write_text("clean\n", encoding="utf-8")
+        self.assertEqual(self.run_check(), 1)
+        _git(self.root, "add", "cv_jane-example.md")
+        self.assertEqual(self.run_check("--staged"), 1)
+
+    def test_non_ascii_file_name_is_scanned(self):
+        (self.root / "r\u00e9sum\u00e9_\u0a97.md").write_text("Jane Example\n", encoding="utf-8")
+        self.assertEqual(self.run_check(), 1)
+        _git(self.root, "add", "-A")
+        self.assertEqual(self.run_check("--staged"), 1)
+
+    def test_other_text_encodings_are_scanned(self):
+        # PowerShell's ">" can write UTF-16; one odd byte must not hide a whole file
+        for name, data in {"a.txt": "Jane Example".encode("utf-16"), "b.txt": b"caf\xe9 Jane Example"}.items():
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(data)
+                self.assertEqual(self.run_check(), 1)
+                (self.root / name).unlink()
+
+    def _commit(self, message):
+        _git(self.root, "add", "-A")
+        _git(self.root, "-c", "user.name=dev", "-c", "user.email=dev@noreply.test", "commit", "-q",
+             "--allow-empty", "-m", message)
+
+    def test_range_scans_messages_and_content_of_each_commit(self):
+        self._commit("start")
+        _git(self.root, "tag", "base")
+        self._commit("tidy up")
+        self.assertEqual(self.run_check("--range", "base..HEAD"), 0)
+        self._commit("notes from Jane Example")
+        self.assertEqual(self.run_check("--range", "base..HEAD"), 1)
+        self.assertEqual(self.run_check("--range", "HEAD~1..HEAD~1"), 0)  # nothing to push
+
+    def test_range_finds_data_added_then_removed(self):
+        self._commit("start")
+        _git(self.root, "tag", "base")
+        (self.root / "notes.md").write_text("Jane Example\n", encoding="utf-8")
+        self._commit("add notes")
+        (self.root / "notes.md").unlink()
+        self._commit("remove notes")
+        self.assertEqual(self.run_check(), 0)
+        self.assertEqual(self.run_check("--range", "base..HEAD"), 1)
+
+    def test_bad_range_is_an_error_not_a_pass(self):
+        self._commit("start")
+        self.assertEqual(self.run_check("--range", "nope..HEAD"), 2)
+
     def test_profile_file_not_ignored_fails(self):
         (self.root / ".gitignore").write_text("private/\ncv/*\n.claude/\n", encoding="utf-8")
         self.assertEqual(self.run_check(), 1)

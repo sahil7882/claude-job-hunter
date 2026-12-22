@@ -40,9 +40,19 @@ class FakeProvider:
     def __init__(self, messages):
         self.messages, self.queries = messages, []
 
-    def find_messages(self, query, max_results):
+    def find_messages(self, query, max_results, skip=frozenset()):
         self.queries.append(query)
-        return self.messages[:max_results]
+        return [m for m in self.messages if m.id not in skip][:max_results]
+
+
+class SearchingProvider(FakeProvider):
+    """Honours after: and returns newest first, as Gmail does."""
+
+    def find_messages(self, query, max_results, skip=frozenset()):
+        self.queries.append(query)
+        after = query.split("after:")[1].split()[0].replace("/", "-")
+        hits = [m for m in self.messages if m.date >= after and m.id not in skip]
+        return sorted(hits, key=lambda m: m.date, reverse=True)[:max_results]
 
 
 class ClassifyTests(unittest.TestCase):
@@ -57,6 +67,29 @@ class ClassifyTests(unittest.TestCase):
         ("Thank you for applying! If your profile matches we will contact you about an interview", "ack"),
         ("We have received your application for QA Engineer", "ack"),
         ("Our newsletter: five testing tips", "other"),
+        # what might happen later is not a signal
+        ("Thank you for applying. If you are shortlisted, we will schedule a call with you.", "ack"),
+        ("Thanks for applying! Candidates who reach the next stage will hear from us.", "ack"),
+        ("Thank you for applying. We will schedule a call if your profile is a match.", "ack"),
+        ("Thank you for applying. Shortlisted candidates will receive a coding challenge.", "ack"),
+        ("We received your application. If not selected, we will let you know.", "ack"),
+        ("We received your application. If you do not hear from us in two weeks, you were not selected.", "ack"),
+        ("We received your application. Should you be successful, we will send an offer letter.", "ack"),
+        # a condition elsewhere does not hide a real signal
+        ("If you are still interested, please schedule a call using this link", "interview"),
+        ("If you are selected you will hear from us. Update: we'd like to invite you to an interview.", "interview"),
+        ("You are one of our shortlisted candidates, please book a time with us", "interview"),
+        ("We will not be moving forward, but if your profile matches another role we will write", "rejection"),
+        ("We found candidates who are a closer fit and regret to inform you of our decision", "rejection"),
+        # rejection wording seen in the wild
+        ("Unfortunately, we have decided to go in a different direction.", "rejection"),
+        ("We won't be progressing your application further.", "rejection"),
+        ("We won\u2019t be moving forward with your application", "rejection"),
+        ("We have decided not to progress your application", "rejection"),
+        ("Your application has been unsuccessful on this occasion", "rejection"),
+        # plain-text mail wraps lines in the middle of a phrase
+        ("We would like to schedule a\ncall with you", "interview"),
+        ("Thank you for applying. If you are\nshortlisted, we will schedule a call.", "ack"),
     ]
 
     def test_signal_table(self):
@@ -195,6 +228,40 @@ class RunTests(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["processed_ids"], [])
         out, _ = self.run_once([msg(body="invite you to an interview")])
         self.assertEqual(len(self.sent), 1)
+
+    def run_on(self, provider, day, cap=3, **kw):
+        return rw.run(provider, kw.pop("send", self.sent.append), tracker_path=self.tracker, state_path=self.state,
+                      lookback_days=30, max_messages=cap, today=dt.date(2026, 12, day), **kw)
+
+    def test_more_mail_than_the_cap_is_caught_up_not_lost(self):
+        provider = SearchingProvider([msg(f"n{i}", body="hello", date="2026-12-11") for i in range(5)]
+                                     + [msg("old", body="invite you to an interview", date="2026-11-20")])
+        out = self.run_on(provider, 11)
+        self.assertEqual((out["truncated"], out["new"], out["alerts"][0]["id"]), (True, 3, "n0"))
+        out = self.run_on(provider, 12)
+        self.assertEqual((out["truncated"], [a["id"] for a in out["alerts"]]), (False, ["n3", "n4", "old"]))
+        self.assertEqual(out["since"], "2026-11-11")  # the window was held until it was covered
+        out = self.run_on(provider, 13)
+        self.assertEqual((out["since"], out["new"]), ("2026-12-11", 0))
+
+    def test_exactly_the_cap_is_not_truncated(self):
+        out = self.run_on(SearchingProvider([msg(f"n{i}") for i in range(3)]), 11)
+        self.assertEqual((out["truncated"], out["new"]), (False, 3))
+
+    def test_old_message_with_failed_alert_is_retried(self):
+        def boom(_):
+            raise telegram_bot.TelegramError("network down")
+        provider = SearchingProvider([msg("old", body="invite you to an interview", date="2026-11-25")])
+        self.run_on(provider, 11, send=boom)
+        self.run_on(provider, 12, send=boom)
+        out = self.run_on(provider, 13)
+        self.assertEqual([a["id"] for a in out["alerts"]], ["old"])
+        self.assertEqual(self.run_on(provider, 14)["since"], "2026-12-12")  # back to normal once sent
+
+    def test_a_narrow_since_does_not_skip_the_gap(self):
+        provider = SearchingProvider([msg("old", body="invite you to an interview", date="2026-11-25")])
+        self.assertEqual(self.run_on(provider, 11, since=dt.date(2026, 12, 10))["alerts"], [])
+        self.assertEqual([a["id"] for a in self.run_on(provider, 12)["alerts"]], ["old"])
 
     def test_ack_on_applied_row_is_noise(self):
         out, _ = self.run_once([msg(body="Thank you for applying")])
@@ -433,6 +500,14 @@ class GmailTests(unittest.TestCase):
         self.assertEqual(sum(1 for c in http.calls if "oauth2" in c[1]), 1)
         self.assertIn("pageToken=p2", http.calls[2][1])
         self.assertTrue(all(c[2]["headers"]["Authorization"] == "Bearer at" for c in http.calls[1:]))
+
+    def test_find_messages_skips_known_ids_without_counting_or_fetching_them(self):
+        http = FakeHttp((200, {"access_token": "at"}),
+                        (200, {"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "p2"}),
+                        (200, {"messages": [{"id": "c"}, {"id": "d"}]}),
+                        (200, {**RAW, "id": "c"}))
+        got = gmail_client.GmailProvider(self.client, self.token, http).find_messages("q", 1, skip={"a", "b"})
+        self.assertEqual([m.id for m in got], ["c"])
 
     def test_revoked_token_explains_fix(self):
         http = FakeHttp((400, {"error": "invalid_grant"}))

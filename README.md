@@ -76,6 +76,7 @@ The repo is public, so everything personal is kept out of git:
 - **Profile:** `CLAUDE.local.md`, which Claude Code loads next to `CLAUDE.md`, plus the profile skill files and your master CV. Generic templates live in [`templates/profile/`](templates/profile/), and `tools/init_profile.py` copies them into place.
 - **Work data:** CVs, cover letters, `documents/`, the trackers, `outreach/`, `gmail_sync/`, `output/`, `reports/`, `.env`, `secrets/` and `private/`. The folders that hold documents use an allowlist, so a new file in them is private by default.
 - **Before every commit:** run `python tools/privacy_check.py`. It scans everything git would commit for your name, email, phone and LinkedIn URL, plus any terms you list in `private/privacy-terms.txt`, and fails if a profile file is not ignored.
+- **Before every push:** run `python tools/privacy_check.py --range origin/main..main`. It checks the commit messages and every version of each file you are about to publish.
 
 ## Ground rules
 

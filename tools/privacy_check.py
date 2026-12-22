@@ -5,17 +5,23 @@ The repo is public; the candidate's profile lives only in gitignored files. This
 reads the identifying terms from CLAUDE.local.md (name, email, phone, LinkedIn URL) plus
 any extra terms in private/privacy-terms.txt (one per line: employer, project names,
 a street, ...), then scans every file git would commit: tracked files and untracked
-files that are not ignored. It also confirms each profile file is gitignored.
+files that are not ignored. File names count too. It also confirms each profile file is
+gitignored.
 
-  python tools/privacy_check.py           scan; exit 1 on any hit
-  python tools/privacy_check.py --staged  scan only the files staged for commit
+  python tools/privacy_check.py               files on disk and staged versions
+  python tools/privacy_check.py --staged      only what is staged, as it would be committed
+  python tools/privacy_check.py --range A..B  each commit in the range: message, author and
+                                              files, also data a later commit removed
+                                              (before a push: origin/main..main)
 
 Hits are printed as path:line and the term that matched, locally only. Exit codes:
-0 clean, 1 personal data found or a profile file not ignored, 2 no terms to check.
+0 clean, 1 personal data found or a profile file not ignored, 2 no terms to check or a
+git error (nothing was cleared).
 """
 from __future__ import annotations
 
 import argparse
+import itertools
 import re
 import subprocess
 import sys
@@ -78,15 +84,46 @@ def _clean(terms: list[str]) -> list[str]:
     return out
 
 
+def _git_bytes(root: Path, *args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout
+
+
 def _git(root: Path, *args: str) -> list[str]:
-    out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout
-    return [p for p in out.split("\0") if p]
+    # git writes paths as UTF-8 whatever the console's code page is
+    return [p for p in _git_bytes(root, *args).decode("utf-8", "surrogateescape").split("\0") if p]
 
 
-def publishable_files(root: Path, staged: bool) -> list[str]:
-    if staged:
-        return _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
-    return _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+def _decode(data: bytes) -> str:
+    """Text in any encoding we may meet; a stray byte must not hide the rest of a file."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace")
+
+
+# Each source yields (label shown to the user, path or "", text).
+
+def disk_sources(root: Path):
+    for rel in _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"):
+        path = root / rel
+        if path.is_file():
+            yield rel, rel, _decode(path.read_bytes())
+
+
+def staged_sources(root: Path):
+    """What the commit would hold: the staged version, not the file on disk."""
+    for rel in _git(root, "diff", "--cached", "--name-only", "--diff-filter=d", "--ignore-submodules", "-z"):
+        yield f"staged:{rel}", rel, _decode(_git_bytes(root, "cat-file", "blob", f":{rel}"))
+
+
+def range_sources(root: Path, commits: list[str]):
+    """Each commit's message, names and changed files, including data a later commit removed."""
+    for sha in commits:
+        meta = _git_bytes(root, "show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", sha)
+        yield f"{sha[:9]} (author or message)", "", _decode(meta)
+        changed = _git(root, "diff-tree", "--root", "-r", "-m", "--no-commit-id", "--name-only",
+                       "--diff-filter=d", "--ignore-submodules", "-z", sha)
+        for rel in dict.fromkeys(changed):
+            yield f"{sha[:9]}:{rel}", rel, _decode(_git_bytes(root, "cat-file", "blob", f"{sha}:{rel}"))
 
 
 def not_ignored(root: Path) -> list[str]:
@@ -98,44 +135,57 @@ def not_ignored(root: Path) -> list[str]:
     return bad
 
 
-def scan(root: Path, files: list[str], terms: list[str]) -> list[tuple[str, int, str]]:
+def scan(sources, terms: list[str]) -> list[tuple[str, int, str]]:
+    """Hits as (label, line, term); line 0 means the file name itself."""
     pats = [(t, re.compile(re.escape(t), re.I)) for t in terms]
     hits = []
-    for rel in files:
-        path = root / rel
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue  # binary (fonts, fixtures)
+    for label, rel, text in sources:
+        spaced = re.sub(r"[_-]+", " ", rel)  # jane_example.md holds "Jane Example"
+        hits += [(label, 0, term) for term, pat in pats if pat.search(rel) or pat.search(spaced)]
         for n, line in enumerate(text.splitlines(), 1):
             for term, pat in pats:
                 if pat.search(line):
-                    hits.append((rel, n, term))
+                    hits.append((label, n, term))
     return hits
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--staged", action="store_true", help="scan only staged files")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--staged", action="store_true", help="scan only what is staged")
+    mode.add_argument("--range", metavar="A..B", help="scan the commits in a range, messages included")
     ap.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = args.root
     terms = profile_terms(root)
     if not terms:
         print("privacy_check: no terms found (fill in CLAUDE.local.md or private/privacy-terms.txt)")
         return 2
     bad_ignore = not_ignored(root)
-    hits = scan(root, publishable_files(root, args.staged), terms)
+    scope = ""
+    try:
+        if args.range:
+            commits = _git_bytes(root, "rev-list", "--end-of-options", args.range).decode().split()
+            scope = f", {len(commits)} commit(s)"
+            sources = range_sources(root, commits)
+        elif args.staged:
+            sources = staged_sources(root)
+        else:
+            sources = itertools.chain(disk_sources(root), staged_sources(root))
+        hits = scan(sources, terms)
+    except subprocess.CalledProcessError as exc:  # never report "clean" for something not read
+        print(f"privacy_check: git failed: {_decode(exc.stderr or b'').strip()}")
+        return 2
     for rel in bad_ignore:
         print(f"NOT IGNORED: {rel} is a profile file but git would commit it")
-    for rel, n, term in hits:
-        print(f"{rel}:{n}: {term}")
+    for label, n, term in hits:
+        print(f"{label}:{n}: {term}" if n else f"{label}: file name holds {term}")
     if bad_ignore or hits:
         print(f"privacy_check: FAILED ({len(hits)} hit(s), {len(bad_ignore)} profile file(s) not ignored)")
         return 1
-    print(f"privacy_check: clean ({len(terms)} terms checked)")
+    print(f"privacy_check: clean ({len(terms)} terms checked{scope})")
     return 0
 
 
