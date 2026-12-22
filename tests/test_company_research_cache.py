@@ -15,7 +15,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-EVALUATION = REPO / ".claude" / "skills" / "job-application-assistant" / "04-job-evaluation.md"
+# The shipped template: the live copy is a private file that a fresh clone does not have.
+EVALUATION = (REPO / "templates" / "profile" / ".claude" / "skills" / "job-application-assistant"
+              / "04-job-evaluation.md")
 APPLY = REPO / ".claude" / "commands" / "apply.md"
 INTERVIEW = REPO / ".claude" / "commands" / "interview.md"
 
