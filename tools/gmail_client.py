@@ -205,18 +205,20 @@ class GmailProvider:
     def profile(self) -> str:
         return self._get("profile", {}).get("emailAddress", "")
 
-    def find_messages(self, query: str, max_results: int) -> list[Message]:
+    def find_messages(self, query: str, max_results: int, skip=frozenset()) -> list[Message]:
+        """Newest first. Ids in `skip` are neither downloaded nor counted."""
         ids, page = [], None
         while len(ids) < max_results:
-            params = {"q": query, "maxResults": min(100, max_results - len(ids))}
+            params = {"q": query, "maxResults": 100 if skip else min(100, max_results - len(ids))}
             if page:
                 params["pageToken"] = page
             data = self._get("messages", params)
-            ids += [m["id"] for m in data.get("messages") or []]
+            ids += [m["id"] for m in data.get("messages") or [] if m["id"] not in skip]
             page = data.get("nextPageToken")
             if not page:
                 break
-        return [parse_message(self._get(f"messages/{urllib.parse.quote(i)}", {"format": "full"})) for i in ids]
+        return [parse_message(self._get(f"messages/{urllib.parse.quote(i)}", {"format": "full"}))
+                for i in ids[:max_results]]
 
 
 def main(argv=None) -> int:

@@ -13,6 +13,7 @@ this module, never to a provider directly:
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -38,7 +39,10 @@ class Message:
 
 
 class MailProvider(Protocol):
-    def find_messages(self, query: str, max_results: int) -> list[Message]: ...
+    # `skip`: message ids the caller already has. They are left out and do not count
+    # towards max_results, so repeated calls work through a backlog.
+    def find_messages(self, query: str, max_results: int,
+                      skip: Collection[str] = frozenset()) -> list[Message]: ...
 
 
 class SendingDeferred(NotImplementedError):
@@ -63,8 +67,9 @@ class FileProvider:
             raise ValueError(f"{path}: expected a JSON list of messages")
         self.messages = [Message(**{**m, "labels": tuple(m.get("labels") or ())}) for m in data]
 
-    def find_messages(self, query: str, max_results: int) -> list[Message]:
-        return self.messages[:max_results]
+    def find_messages(self, query: str, max_results: int,
+                      skip: Collection[str] = frozenset()) -> list[Message]:
+        return [m for m in self.messages if m.id not in skip][:max_results]
 
 
 def get_provider(name: str, **kwargs) -> MailProvider:

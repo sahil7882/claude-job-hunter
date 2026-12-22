@@ -49,7 +49,7 @@ Repeat until `next` returns `"next": null`:
 
 | Stage | Do | Done when |
 |---|---|---|
-| `sync-mail` | `python tools/reply_watcher.py run --no-alerts` (add `--since` if given; drop `--no-alerts` when Telegram is set up: `python tools/telegram_bot.py --help`). Summarise alerts and queued emails | the run exits 0 |
+| `sync-mail` | `python tools/reply_watcher.py run --no-alerts` (add `--since` if given; drop `--no-alerts` when Telegram is set up: `python tools/telegram_bot.py --help`). If the output says `"truncated": true`, more mail is waiting: run it again, up to 5 times, and tell the user if it is still truncated. Summarise alerts and queued emails | the run exits 0 |
 | `track-applications` | Skip if `python tools/pending_apps.py list` is empty. Otherwise run `/track-applications` (no refresh: mail was just read) | the user's decisions are applied, or they chose to leave rows queued |
 | `followups-due` | `python tools/pipeline.py due`. Show both lists. Ask which to draft: job follow-ups go through `/outcome followup <company>`, pitch follow-ups through `/pitch followup <company>`. None picked → done | each picked draft is done or deferred |
 | `scrape` | `/scrape` | new postings are stored |
